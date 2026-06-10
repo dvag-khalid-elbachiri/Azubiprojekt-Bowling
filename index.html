@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>Bowling Tracker</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- TOP BAR -->
+<header class="top-bar">
+  <div class="top-bar-inner">
+    <div class="logo" onclick="showPage('home',document.querySelectorAll('.nav-item')[0])" style="cursor:pointer"><span class="logo-icon">🎳</span> Bowling Tracker</div>
+    <div class="global-search">
+      <svg class="search-icon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+      <input type="text" id="globalSearch" placeholder="Spieler, Spielort suchen…" oninput="globalSearchHandler(this.value)" onfocus="globalSearchHandler(this.value)" onblur="setTimeout(()=>document.getElementById('searchDropdown').classList.remove('open'),200)">
+      <div class="search-dropdown" id="searchDropdown"></div>
+    </div>
+  </div>
+</header>
+
+<main>
+<!-- ====== HOME ====== -->
+<section class="page active" id="page-home">
+
+  <!-- Nächster Spieltag Banner -->
+  <div class="next-matchday-banner" id="nextMatchdayBanner">
+    <div class="next-md-icon">📅</div>
+    <div class="next-md-info">
+      <span class="next-md-label">Nächster Spieltag</span>
+      <span class="next-md-date" id="nextMdDate">–</span>
+    </div>
+    <div class="next-md-countdown" id="nextMdCountdown">–</div>
+  </div>
+
+  <!-- Spieltag eintragen -->
+  <div class="card glass">
+    <div class="card-header"><span class="card-icon">📝</span><h2>Spieltag eintragen</h2></div>
+    <div class="form-row form-row-3">
+      <div class="form-group"><label>Datum</label><input type="date" id="matchDate"></div>
+      <div class="form-group"><label>Spielort</label><input id="matchVenue" placeholder="Center…" oninput="showVenueAC(this.value)" onfocus="showVenueAC(this.value)" onblur="setTimeout(()=>document.getElementById('venueACDropdown').classList.remove('open'),200)" autocomplete="off"><div class="ac-dropdown" id="venueACDropdown"></div></div>
+      <div class="form-group"><label>Adresse</label><input id="matchAddress" placeholder="Straße, Ort…"></div>
+    </div>
+    <div class="card-header" style="margin-top:0.3rem"><span class="card-icon">👤</span><h2>Spieler hinzufügen</h2></div>
+    <div class="form-row form-row-3">
+      <div class="form-group"><label>Vorname</label><input id="playerFirst" placeholder="Vorname" oninput="showPlayerAC(this.value)" onfocus="showPlayerAC(this.value)" onblur="setTimeout(()=>document.getElementById('playerACDropdown').classList.remove('open'),200)" autocomplete="off"><div class="ac-dropdown" id="playerACDropdown"></div></div>
+      <div class="form-group"><label>Nachname</label><input id="playerLast" placeholder="Nachname" autocomplete="off"></div>
+      <div class="form-group"><label>Liga</label><select id="playerLiga"><option value="herren">Herren</option><option value="frauen">Frauen</option><option value="rentner">Rentner</option></select></div>
+    </div>
+    <div id="gameInputArea" style="display:none">
+      <span class="field-label" id="gamePlayerLabel">Spiele</span>
+      <div class="game-scores-row" id="gameScoresRow"></div>
+      <div class="game-btns">
+        <button class="chip-btn" onclick="addGameField()">+ Spiel</button>
+        <button class="chip-btn chip-outline" onclick="submitEntry()">Spieler hinzufügen</button>
+      </div>
+    </div>
+    <button class="btn btn-primary btn-full" onclick="startAddPlayer()">🎳 Spieler & Spiele eintragen</button>
+  </div>
+
+  <!-- Aktueller Spieltag -->
+  <div class="card" id="currentMatchdayCard" style="display:none">
+    <div class="card-header"><span class="card-icon">📋</span><h2>Aktueller Spieltag</h2></div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>#</th><th>Name</th><th>Liga</th><th>Spiele</th><th>Gesamt</th><th>⌀</th><th>HC</th><th>👟</th><th></th></tr></thead>
+        <tbody id="matchdayBody"></tbody>
+      </table>
+    </div>
+    <div class="matchday-totals" id="matchdayTotals"></div>
+    <button class="btn btn-success btn-full" onclick="calculateMatchday()" id="btnCalculate" style="display:none">🏆 Spieltag berechnen</button>
+  </div>
+
+  <!-- Ergebnis -->
+  <div class="card" id="matchdayResultCard" style="display:none">
+    <div class="card-header"><span class="card-icon">🏆</span><h2>Ergebnis</h2></div>
+    <div id="matchdayResult"></div>
+  </div>
+</section>
+
+<!-- ====== VERWALTUNG ====== -->
+<section class="page" id="page-verwaltung">
+  <div class="sub-tabs">
+    <button class="sub-tab active" onclick="showSubPage('sub-spieler',this)">👥 Spieler</button>
+    <button class="sub-tab" onclick="showSubPage('sub-spielorte',this)">📍 Spielorte</button>
+    <button class="sub-tab" onclick="showSubPage('sub-termine',this)">📅 Termine</button>
+    <button class="sub-tab" onclick="showSubPage('sub-zahlungen',this)">💰 Zahlungen</button>
+    <button class="sub-tab" onclick="showSubPage('sub-erstattung',this)">💸 Erstattung</button>
+  </div>
+
+  <!-- Spieler verwalten -->
+  <div class="sub-page active" id="sub-spieler">
+    <div class="card">
+      <div class="card-header"><span class="card-icon">➕</span><h2>Spieler anlegen</h2></div>
+      <div class="form-row form-row-3">
+        <div class="form-group"><label>Vorname</label><input id="newPlayerFirst" placeholder="Vorname"></div>
+        <div class="form-group"><label>Nachname</label><input id="newPlayerLast" placeholder="Nachname"></div>
+        <div class="form-group"><label>Liga</label><select id="newPlayerLiga"><option value="herren">Herren</option><option value="frauen">Frauen</option><option value="rentner">Rentner</option></select></div>
+      </div>
+      <button class="btn btn-primary" onclick="addSavedPlayer()">Spieler speichern</button>
+    </div>
+    <div class="card">
+      <div class="card-header"><span class="card-icon">📋</span><h2>Gespeicherte Spieler</h2></div>
+      <div id="savedPlayersList"></div>
+    </div>
+  </div>
+
+  <!-- Spielorte verwalten -->
+  <div class="sub-page" id="sub-spielorte">
+    <div class="card">
+      <div class="card-header"><span class="card-icon">➕</span><h2>Spielort anlegen</h2></div>
+      <div class="form-row form-row-2">
+        <div class="form-group"><label>Name</label><input id="newVenueName" placeholder="Center…"></div>
+        <div class="form-group"><label>Adresse</label><input id="newVenueAddr" placeholder="Straße, Ort…"></div>
+      </div>
+      <button class="btn btn-primary" onclick="addSavedVenue()">Spielort speichern</button>
+    </div>
+    <div class="card">
+      <div class="card-header"><span class="card-icon">📋</span><h2>Gespeicherte Spielorte</h2></div>
+      <div id="savedVenuesList"></div>
+    </div>
+  </div>
+
+  <!-- Termine -->
+  <div class="sub-page" id="sub-termine">
+    <div class="two-col">
+      <div class="card">
+        <div class="card-header"><span class="card-icon">➕</span><h2>Termin anlegen</h2></div>
+        <div class="form-row form-row-2">
+          <div class="form-group"><label>Datum</label><input type="date" id="schedDate"></div>
+          <div class="form-group"><label>Spielort</label><input id="schedVenue" placeholder="Center…"></div>
+        </div>
+        <button class="btn btn-primary" onclick="addScheduledDate()">Termin speichern</button>
+      </div>
+      <div class="card">
+        <div class="card-header"><span class="card-icon">📅</span><h2>Geplante Termine</h2></div>
+        <div id="scheduledDatesList"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Zahlungen -->
+  <div class="sub-page" id="sub-zahlungen">
+    <div class="card">
+      <div class="card-header"><span class="card-icon">💰</span><h2>Schuhgeld Übersicht</h2></div>
+      <div class="card-desc">Zahlungsstatus pro Spieler verwalten</div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Spieler</th><th>Betrag</th><th>Status</th><th>Aktion</th></tr></thead>
+          <tbody id="paymentBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- Erstattung -->
+  <div class="sub-page" id="sub-erstattung">
+    <div class="card">
+      <div class="card-header"><span class="card-icon">💸</span><h2>Erstattungsrechner</h2></div>
+      <div class="card-desc">Berechne die Erstattung für alle Spieler</div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Spieler</th><th>Spiele</th><th>Schuhgeld</th><th>Erstattung</th></tr></thead>
+          <tbody id="erstattungBody"></tbody>
+        </table>
+      </div>
+      <div class="erstattung-total" id="erstattungTotal"></div>
+    </div>
+  </div>
+</section>
+
+<!-- ====== SAISON ====== -->
+<section class="page" id="page-saison">
+  <div class="hero-card">
+    <div class="hero-content"><span class="hero-emoji">🏆</span><div><span class="hero-label">Saison Übersicht</span><span class="hero-value" id="saisonHeroValue">–</span></div></div>
+  </div>
+  <div class="stats-grid" id="saisonStatsGrid"></div>
+  <div class="card">
+    <div class="card-header"><span class="card-icon">📊</span><h2>Top 10 – Schnitt</h2></div>
+    <div class="chart" id="saisonChart"></div>
+  </div>
+  <div class="card">
+    <div class="card-header"><span class="card-icon">🏆</span><h2>Wanderpokal-Ranking</h2></div>
+    <div class="table-wrap"><table><thead><tr><th>#</th><th>Spieler</th><th>Titel</th></tr></thead><tbody id="wanderRanking"></tbody></table></div>
+  </div>
+  <div class="card">
+    <div class="card-header"><span class="card-icon">👥</span><h2>Gruppen-Ranking</h2></div>
+    <div class="table-wrap"><table><thead><tr><th>#</th><th>Spieler</th><th>Schnitt</th><th>Spiele</th></tr></thead><tbody id="gruppeRanking"></tbody></table></div>
+  </div>
+  <div class="card" id="saisonAwards" style="display:none">
+    <div class="card-header"><span class="card-icon">🎖️</span><h2>Saison Awards</h2></div>
+    <div id="saisonAwardsContent"></div>
+  </div>
+</section>
+
+<!-- ====== SPIELER ====== -->
+<section class="page" id="page-spieler">
+  <div class="hero-card gold">
+    <div class="hero-content"><span class="hero-emoji">🎳</span><div><span class="hero-label">Allzeit Übersicht</span><span class="hero-value" id="allzeitHeroValue">–</span></div></div>
+  </div>
+  <div class="stats-grid" id="allzeitStatsGrid"></div>
+  <div class="card">
+    <div class="card-header"><span class="card-icon">👤</span><h2>Alle Spieler</h2></div>
+    <div class="player-grid" id="playerCards"></div>
+  </div>
+  <div class="card">
+    <div class="card-header"><span class="card-icon">📊</span><h2>Allzeit-Ranking</h2></div>
+    <div class="table-wrap"><table><thead><tr><th>#</th><th>Name</th><th>⌀</th><th>Spiele</th><th>Gesamt</th><th>Best</th></tr></thead><tbody id="allzeitRanking"></tbody></table></div>
+  </div>
+  <div class="card">
+    <div class="card-header"><span class="card-icon">🏆</span><h2>Top 10 – Allzeit</h2></div>
+    <div class="chart" id="allzeitChart"></div>
+  </div>
+</section>
+
+<!-- ====== SPIELTAGE ====== -->
+<section class="page" id="page-spieltage">
+  <!-- Kalender -->
+  <div class="card">
+    <div class="card-header"><span class="card-icon">📅</span><h2>Kalender</h2></div>
+    <div class="cal-controls">
+      <div class="cal-view-btns">
+        <button class="cal-view-btn active" onclick="setCalView('month',this)">Monat</button>
+        <button class="cal-view-btn" onclick="setCalView('year',this)">Jahr</button>
+      </div>
+      <div class="cal-nav">
+        <button class="cal-nav-btn" onclick="calPrev()">‹</button>
+        <span class="cal-title" id="calTitle"></span>
+        <button class="cal-nav-btn" onclick="calNext()">›</button>
+      </div>
+    </div>
+    <div id="calendarGrid"></div>
+  </div>
+  <!-- Vergangene Spieltage -->
+  <div class="card">
+    <div class="card-header"><span class="card-icon">📋</span><h2>Vergangene Spieltage</h2></div>
+    <div class="past-matchdays" id="pastMatchdays"></div>
+  </div>
+  <!-- Alle Einträge Tabelle -->
+  <div class="card">
+    <div class="card-header"><span class="card-icon">📊</span><h2>Alle Einträge</h2></div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Datum</th><th>Name</th><th>Liga</th><th>Spiele</th><th>Gesamt</th><th>⌀</th></tr></thead>
+        <tbody id="allEntriesBody"></tbody>
+      </table>
+    </div>
+  </div>
+</section>
+</main>
+
+<!-- EDIT MODAL -->
+<div class="modal-overlay" id="editModal">
+  <div class="modal">
+    <div class="modal-header"><h2 id="editModalTitle">Spieltag bearbeiten</h2><button class="modal-close" onclick="closeEditModal()">×</button></div>
+    <div class="modal-body">
+      <div class="edit-row edit-row-header"><span>Name</span><span>Liga</span><span>Ergebnis</span><span>HC</span><span>👟</span><span></span></div>
+      <div id="editModalBody"></div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-back" onclick="closeEditModal()">Abbrechen</button>
+      <button class="btn btn-success" onclick="saveEditedMatchday()">💾 Speichern</button>
+    </div>
+  </div>
+</div>
+
+<!-- PAYMENT MODAL -->
+<div class="modal-overlay" id="paymentModal">
+  <div class="modal">
+    <div class="modal-header"><h2>Zahlung eintragen</h2><button class="modal-close" onclick="closePaymentModal()">×</button></div>
+    <div class="modal-body">
+      <p id="paymentModalPlayer" style="font-weight:700;margin-bottom:0.6rem"></p>
+      <div class="form-group"><label>Betrag (€)</label><input type="number" id="paymentAmount" step="0.01" placeholder="0.00"></div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-back" onclick="closePaymentModal()">Abbrechen</button>
+      <button class="btn btn-success" onclick="savePayment()">💰 Speichern</button>
+    </div>
+  </div>
+</div>
+
+<!-- BOTTOM NAV -->
+<nav class="bottom-nav">
+  <button class="nav-item active" onclick="showPage('home',this)"><span class="nav-icon">🏠</span><span class="nav-text">Home</span></button>
+  <button class="nav-item" onclick="showPage('verwaltung',this)"><span class="nav-icon">⚙️</span><span class="nav-text">Verwaltung</span></button>
+  <button class="nav-item" onclick="showPage('saison',this)"><span class="nav-icon">📊</span><span class="nav-text">Saison</span></button>
+  <button class="nav-item" onclick="showPage('spieler',this)"><span class="nav-icon">👤</span><span class="nav-text">Spieler</span></button>
+  <button class="nav-item" onclick="showPage('spieltage',this)"><span class="nav-icon">📅</span><span class="nav-text">Spieltage</span></button>
+</nav>
+
+<script src="app.js"></script>
+</body>
+</html>
