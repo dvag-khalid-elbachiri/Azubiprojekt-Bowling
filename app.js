@@ -9,12 +9,20 @@ function escHtml(str){
 }
 
 // --- Toast-System ---
-function showToast(msg,type='info',duration=3000){
+function showToast(msg,type='info',duration=3000,action=null){
   const c=document.getElementById('toastContainer');
   const t=document.createElement('div');
   t.className=`toast toast-${type}`;
+  t.setAttribute('role','status');
   const icons={success:'✅',error:'❌',info:'ℹ️',warning:'⚠️'};
   t.innerHTML=`<span class="toast-icon">${icons[type]||'ℹ️'}</span><span class="toast-msg">${escHtml(msg)}</span>`;
+  if(action&&action.label){
+    const btn=document.createElement('button');
+    btn.className='toast-action';
+    btn.textContent=action.label;
+    btn.onclick=()=>{if(action.onClick)action.onClick();t.classList.remove('show');setTimeout(()=>t.remove(),300);};
+    t.appendChild(btn);
+  }
   c.appendChild(t);
   requestAnimationFrame(()=>t.classList.add('show'));
   setTimeout(()=>{t.classList.remove('show');setTimeout(()=>t.remove(),300);},duration);
@@ -36,7 +44,16 @@ let _paymentFilter='alle';
 // --- LocalStorage helpers ---
 const LS={
   get(k){try{return JSON.parse(localStorage.getItem(k))}catch(e){return null}},
-  set(k,v){localStorage.setItem(k,JSON.stringify(v))}
+  set(k,v){
+    try{localStorage.setItem(k,JSON.stringify(v));return true;}
+    catch(e){
+      if(e&&(e.name==='QuotaExceededError'||e.code===22||e.code===1014))
+        showToast('Speicher voll! Bitte Daten exportieren und alte Spieltage löschen.','error',7000,{label:'Export',onClick:exportData});
+      else
+        showToast('Speichern fehlgeschlagen: '+(e.message||e),'error',5000);
+      return false;
+    }
+  }
 };
 function getLiga(l){return LS.get('bowlingLiga_'+l)||[];}
 function setLiga(l,d){LS.set('bowlingLiga_'+l,d);}
@@ -121,6 +138,43 @@ function getPlayerWinRates(playerName,entries){
 function winRateHtml(wins,total,icon){
   const pct=total?Math.round(wins/total*100):0;
   return `<span class="trend" style="background:rgba(79,70,229,0.1);color:var(--primary)">${icon} ${wins}/${total} (${pct}%)</span>`;
+}
+
+// --- Konstanz (Standardabweichung der Runden) ---
+function getPlayerStdDev(scores){
+  if(!scores||scores.length<2) return 0;
+  const mean=scores.reduce((a,b)=>a+b,0)/scores.length;
+  const variance=scores.reduce((a,b)=>a+(b-mean)**2,0)/scores.length;
+  return Math.round(Math.sqrt(variance)*10)/10;
+}
+
+// --- Konfetti-Animation (Sieger-Feier) ---
+function launchConfetti(){
+  const colors=['#6366f1','#8b5cf6','#10b981','#f59e0b','#ef4444','#06b6d4','#ec4899'];
+  const container=document.createElement('div');
+  container.className='confetti-container';
+  for(let i=0;i<90;i++){
+    const piece=document.createElement('div');
+    piece.className='confetti-piece';
+    piece.style.left=Math.random()*100+'%';
+    piece.style.background=colors[Math.floor(Math.random()*colors.length)];
+    piece.style.animationDelay=Math.random()*0.6+'s';
+    piece.style.animationDuration=(2+Math.random()*1.5)+'s';
+    piece.style.width=piece.style.height=(6+Math.random()*7)+'px';
+    container.appendChild(piece);
+  }
+  document.body.appendChild(container);
+  setTimeout(()=>container.remove(),4200);
+}
+
+// --- Backup-Erinnerung ---
+function maybeRemindBackup(){
+  const totalMatchdays=[...new Set(allEntries().map(e=>e.date))].length;
+  const lastReminder=parseInt(localStorage.getItem('bowlingBackupReminder')||'0');
+  if(totalMatchdays>0&&totalMatchdays%5===0&&totalMatchdays!==lastReminder){
+    localStorage.setItem('bowlingBackupReminder',String(totalMatchdays));
+    showToast('💾 Tipp: Sichere deine Daten mit einem Backup!','info',8000,{label:'Export',onClick:exportData});
+  }
 }
 
 // --- Navigation ---
@@ -354,7 +408,7 @@ function renderCurrentMatchday(){
   body.innerHTML=_currentEntries.map((e,i)=>{
     const name=escHtml(e.first)+' '+escHtml(e.last);
     const scoresStr=e.scores.join(', ');
-    return `<tr><td>${i+1}</td><td>${name}</td><td>${escHtml(e.liga)}</td><td>${scoresStr}</td><td>${e.total}</td><td>${e.avg}</td><td>${e.hc}</td><td>${e.ownShoes?'Eigene':'Leih'}</td><td><button class="btn-delete" style="background:#eef2ff;color:#4f46e5;margin-right:0.2rem" onclick="editEntry(${i})" title="Bearbeiten">✏️</button><button class="btn-delete" onclick="removeEntry(${i})" title="Entfernen">✕</button></td></tr>`;
+    return `<tr><td>${i+1}</td><td>${name}</td><td>${escHtml(e.liga)}</td><td>${scoresStr}</td><td>${e.total}</td><td>${e.avg}</td><td>${e.hc}</td><td>${e.ownShoes?'Eigene':'Leih'}</td><td><button class="btn-delete" style="background:#eef2ff;color:#4f46e5;margin-right:0.2rem" onclick="editEntry(${i})" title="Bearbeiten" aria-label="Spieler ${name} bearbeiten">✏️</button><button class="btn-delete" onclick="removeEntry(${i})" title="Entfernen" aria-label="Spieler ${name} entfernen">✕</button></td></tr>`;
   }).join('');
   btn.style.display=_currentEntries.length>=1?'':'none';
 
@@ -406,7 +460,13 @@ function calculateMatchday(){
   }
 
   const trophies=['🥇','🥈','🥉'];
-  let html=`<div class="matchday-result-date">📅 ${fmtDate(date)} – ${escHtml(venue)||'Unbekannter Ort'}</div>`;
+  let html=`<div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.6rem">
+    <div class="matchday-result-date" style="margin-bottom:0">📅 ${fmtDate(date)} – ${escHtml(venue)||'Unbekannter Ort'}</div>
+    <div style="display:flex;gap:0.35rem">
+      <button class="btn btn-sm btn-back" onclick="shareMatchdayResult('${date}')" aria-label="Ergebnis teilen">🔗 Teilen</button>
+      <button class="btn btn-sm btn-back" onclick="printResult()" aria-label="Ergebnis drucken">🖨️ Drucken</button>
+    </div>
+  </div>`;
   html+=`<div class="pokal-section" style="margin-top:0;border-top:none;padding-top:0"><h3>🏆 Wanderpokal <span style="font-weight:400;font-size:0.65rem;color:var(--text2)">(Alle Ligen – Gesamtwertung)</span></h3>`;
   rankings.forEach(r=>{
     const trophy=r.rank<=3?trophies[r.rank-1]:'';
@@ -456,7 +516,38 @@ function calculateMatchday(){
   _gameFieldCount=1;
   renderGameFields();
   showToast('Spieltag gespeichert!','success');
+  launchConfetti();
+  document.getElementById('matchdayResultCard').scrollIntoView({behavior:'smooth',block:'start'});
+  maybeRemindBackup();
 }
+
+// --- Ergebnis teilen / drucken ---
+function buildMatchdayShareText(date){
+  const all=allEntries().filter(e=>e.date===date);
+  if(!all.length) return '';
+  const venue=all[0].venue||'';
+  const sorted=[...all].sort((a,b)=>b.avg-a.avg);
+  let text=`🎳 Bowling – ${fmtDate(date)}${venue?' · '+venue:''}\n\n🏆 Wanderpokal:\n`;
+  sorted.forEach((e,i)=>{
+    const medal=i===0?'🥇':i===1?'🥈':i===2?'🥉':(i+1)+'.';
+    text+=`${medal} ${e.first} ${e.last} – ⌀ ${e.avg} (${e.total})\n`;
+  });
+  return text;
+}
+async function shareMatchdayResult(date){
+  const text=buildMatchdayShareText(date);
+  if(!text){showToast('Keine Daten zum Teilen.','warning');return;}
+  if(navigator.share){
+    try{await navigator.share({title:'Bowling Ergebnis',text});}
+    catch(e){/* Nutzer hat abgebrochen */}
+  } else if(navigator.clipboard){
+    try{await navigator.clipboard.writeText(text);showToast('Ergebnis in Zwischenablage kopiert!','success');}
+    catch(e){showToast('Kopieren fehlgeschlagen.','error');}
+  } else {
+    showToast('Teilen wird von diesem Browser nicht unterstützt.','warning');
+  }
+}
+function printResult(){window.print();}
 
 // --- Payments ---
 function renderPayments(){
@@ -572,7 +663,7 @@ function renderSavedPlayers(){
     <div class="saved-item-info"><span class="saved-item-name">${escHtml(p.first)} ${escHtml(p.last)}</span><span class="saved-item-meta">${escHtml(p.liga)} · HC ${p.hc||0} · ${p.ownShoes?'Eigene Schuhe':'Leihschuhe'}</span></div>
     <div class="saved-item-actions">
       <select class="edit-player-liga" onchange="updatePlayerLiga(${i},this.value)"><option value="herren" ${p.liga==='herren'?'selected':''}>Herren</option><option value="frauen" ${p.liga==='frauen'?'selected':''}>Frauen</option><option value="rentner" ${p.liga==='rentner'?'selected':''}>Rentner</option></select>
-      <button class="btn-delete" onclick="deleteSavedPlayer(${i})">✕</button>
+      <button class="btn-delete" onclick="deleteSavedPlayer(${i})" title="Löschen" aria-label="Spieler ${escHtml(p.first)} ${escHtml(p.last)} löschen">✕</button>
     </div>
   </div>`).join('');
 }
@@ -602,7 +693,7 @@ function renderSavedVenues(){
   if(!venues.length){list.innerHTML='<p style="font-size:0.78rem;color:var(--text2)">Keine Spielorte gespeichert</p>';return;}
   list.innerHTML=venues.map((v,i)=>`<div class="saved-item">
     <div class="saved-item-info"><span class="saved-item-name">${escHtml(v.name)}</span><span class="saved-item-meta">${escHtml(v.address||'–')} · ${v.costGame||0}€/Runde · Schuhe ${v.costShoes||0}€</span></div>
-    <div class="saved-item-actions"><button class="btn-delete" onclick="deleteSavedVenue(${i})">✕</button></div>
+    <div class="saved-item-actions"><button class="btn-delete" onclick="deleteSavedVenue(${i})" title="Löschen" aria-label="Spielort ${escHtml(v.name)} löschen">✕</button></div>
   </div>`).join('');
 }
 function deleteSavedVenue(i){const v=getSavedVenues();const name=v[i].name;v.splice(i,1);setSavedVenues(v);renderSavedVenues();showToast(`${name} gelöscht.`,'info');}
@@ -625,7 +716,7 @@ function renderScheduledDates(){
   if(!dates.length){list.innerHTML='<p style="font-size:0.78rem;color:var(--text2)">Keine Termine geplant</p>';return;}
   list.innerHTML=dates.map((d,i)=>`<div class="saved-item">
     <div class="saved-item-info"><span class="saved-item-name">📅 ${fmtDate(d.date)}</span></div>
-    <div class="saved-item-actions"><button class="btn-delete" onclick="deleteScheduledDate(${i})">✕</button></div>
+    <div class="saved-item-actions"><button class="btn-delete" onclick="deleteScheduledDate(${i})" title="Löschen" aria-label="Termin am ${fmtDate(d.date)} löschen">✕</button></div>
   </div>`).join('');
 }
 function deleteScheduledDate(i){const d=getScheduledDates();d.sort((a,b)=>a.date.localeCompare(b.date));d.splice(i,1);setScheduledDates(d);renderScheduledDates();updateNextMatchday();showToast('Termin gelöscht.','info');}
@@ -740,15 +831,17 @@ function renderSpieler(){
   const pMap={};
   all.forEach(e=>{
     const k=e.first+' '+e.last;
-    if(!pMap[k]) pMap[k]={name:k,total:0,rounds:0,matchdays:new Set(),scores:[],liga:e.liga};
+    if(!pMap[k]) pMap[k]={name:k,total:0,rounds:0,matchdays:new Set(),scores:[],liga:e.liga,hc:e.hc||0};
     pMap[k].total+=e.total;
     pMap[k].rounds+=e.scores.length;
     pMap[k].matchdays.add(e.date);
     pMap[k].scores.push(...e.scores);
+    pMap[k].hc=e.hc||0;
   });
   const players=Object.values(pMap).map(p=>{
     const wr=getPlayerWinRates(p.name,all);
-    return {...p,avg:Math.round(p.total/p.rounds*10)/10,best:Math.max(...p.scores),matchdays:p.matchdays.size,trend:getPlayerTrend(p.name,all),wr};
+    const avg=Math.round(p.total/p.rounds*10)/10;
+    return {...p,avg,hcAvg:Math.round((avg+(p.hc||0))*10)/10,std:getPlayerStdDev(p.scores),best:Math.max(...p.scores),matchdays:p.matchdays.size,trend:getPlayerTrend(p.name,all),wr};
   });
 
   document.getElementById('allzeitHeroValue').textContent=players.length+' Spieler · '+all.length+' Einträge';
@@ -774,7 +867,7 @@ function renderSpieler(){
     if(i===0) badge='<span class="player-badge badge-gold">🥇 #1</span>';
     else if(i===1) badge='<span class="player-badge badge-silver">🥈 #2</span>';
     else if(i===2) badge='<span class="player-badge badge-bronze">🥉 #3</span>';
-    return `<div class="player-card" onclick="openPlayerDetail('${p.name.replace(/'/g,"\\'")}')"><div class="player-avatar">${escHtml(initials)}</div><h3>${escHtml(p.name)}</h3><div class="player-stats">⌀ ${p.avg} ${trendHtml(p.trend)} · ${p.matchdays} Spieltage · Best: ${p.best}</div><div class="player-stats" style="margin-top:0.2rem">${winRateHtml(p.wr.wanderWins,p.wr.wanderTotal,'🏆')} ${winRateHtml(p.wr.gruppeWins,p.wr.gruppeTotal,'👥')}</div>${badge}</div>`;
+    return `<div class="player-card" onclick="openPlayerDetail('${p.name.replace(/'/g,"\\'")}')"><div class="player-avatar">${escHtml(initials)}</div><h3>${escHtml(p.name)}</h3><div class="player-stats">⌀ ${p.avg} ${trendHtml(p.trend)} · ${p.matchdays} Spieltage · Best: ${p.best} · σ ${p.std}</div><div class="player-stats" style="margin-top:0.2rem">${winRateHtml(p.wr.wanderWins,p.wr.wanderTotal,'🏆')} ${winRateHtml(p.wr.gruppeWins,p.wr.gruppeTotal,'👥')}</div>${badge}</div>`;
   }).join('');
 
   let rank=1;
@@ -782,13 +875,108 @@ function renderSpieler(){
     if(i>0&&p.avg<sorted[i-1].avg) rank=i+1;
     const wPct=p.wr.wanderTotal?Math.round(p.wr.wanderWins/p.wr.wanderTotal*100):0;
     const gPct=p.wr.gruppeTotal?Math.round(p.wr.gruppeWins/p.wr.gruppeTotal*100):0;
-    return `<tr${rank<=3?' class="rank-top"':''}><td>${rank}</td><td>${escHtml(p.name)}</td><td>${p.avg}</td><td>${p.matchdays}</td><td>🏆 ${p.wr.wanderWins}/${p.wr.wanderTotal} (${wPct}%)</td><td>👥 ${p.wr.gruppeWins}/${p.wr.gruppeTotal} (${gPct}%)</td><td>${trendHtml(p.trend)}</td></tr>`;
-  }).join('')||'<tr><td colspan="7" class="empty-row">Keine Daten</td></tr>';
+    return `<tr${rank<=3?' class="rank-top"':''}><td>${rank}</td><td>${escHtml(p.name)}</td><td>${p.avg}</td><td>${p.hcAvg}</td><td>${p.std}</td><td>${p.matchdays}</td><td>🏆 ${p.wr.wanderWins}/${p.wr.wanderTotal} (${wPct}%)</td><td>👥 ${p.wr.gruppeWins}/${p.wr.gruppeTotal} (${gPct}%)</td><td>${trendHtml(p.trend)}</td></tr>`;
+  }).join('')||'<tr><td colspan="9" class="empty-row">Keine Daten</td></tr>';
 
   const top10=sorted.slice(0,10);
   const maxAvg=top10.length?top10[0].avg:1;
   const colors=['#4f46e5','#7c3aed','#a855f7','#06b6d4','#10b981','#f59e0b','#ef4444','#ec4899','#8b5cf6','#14b8a6'];
   document.getElementById('allzeitChart').innerHTML=top10.map((t,i)=>`<div class="bar-wrapper"><div class="bar-label">${escHtml(t.name)}</div><div class="bar-track"><div class="bar" style="width:${(t.avg/maxAvg*100).toFixed(1)}%;background:${colors[i%colors.length]}">${t.avg}</div></div></div>`).join('');
+
+  renderRecords();
+  renderCompareOptions();
+}
+
+// --- Head-to-Head Vergleich ---
+function renderCompareOptions(){
+  const selA=document.getElementById('cmpPlayerA');
+  const selB=document.getElementById('cmpPlayerB');
+  if(!selA||!selB) return;
+  const players=[...new Set(allEntries().map(e=>e.first+' '+e.last))].sort((a,b)=>a.localeCompare(b));
+  const opts=players.map(n=>`<option value="${escHtml(n)}">${escHtml(n)}</option>`).join('');
+  const prevA=selA.value,prevB=selB.value;
+  selA.innerHTML='<option value="">– Spieler A –</option>'+opts;
+  selB.innerHTML='<option value="">– Spieler B –</option>'+opts;
+  if(prevA) selA.value=prevA;
+  if(prevB) selB.value=prevB;
+}
+function comparePlayers(){
+  const a=document.getElementById('cmpPlayerA').value;
+  const b=document.getElementById('cmpPlayerB').value;
+  const box=document.getElementById('compareResult');
+  if(!a||!b){box.innerHTML='<p style="font-size:0.78rem;color:var(--text2);padding:0.4rem 0">Bitte zwei Spieler auswählen.</p>';return;}
+  if(a===b){box.innerHTML='<p style="font-size:0.78rem;color:var(--text2);padding:0.4rem 0">Bitte zwei unterschiedliche Spieler wählen.</p>';return;}
+  const all=allEntries();
+  const stat=name=>{
+    const pe=all.filter(e=>(e.first+' '+e.last)===name);
+    const scores=pe.flatMap(e=>e.scores);
+    const rounds=scores.length;
+    const avg=rounds?Math.round(pe.reduce((x,e)=>x+e.total,0)/rounds*10)/10:0;
+    const wr=getPlayerWinRates(name,all);
+    return {avg,best:scores.length?Math.max(...scores):0,worst:scores.length?Math.min(...scores):0,md:[...new Set(pe.map(e=>e.date))].length,rounds,wander:wr.wanderWins,gruppe:wr.gruppeWins,std:getPlayerStdDev(scores)};
+  };
+  const sa=stat(a),sb=stat(b);
+  // Direkte Duelle an gemeinsamen Spieltagen
+  const datesA=new Set(all.filter(e=>(e.first+' '+e.last)===a).map(e=>e.date));
+  const commonDates=[...new Set(all.filter(e=>(e.first+' '+e.last)===b).map(e=>e.date))].filter(d=>datesA.has(d));
+  let h2hA=0,h2hB=0;
+  commonDates.forEach(d=>{
+    const ae=all.filter(e=>(e.first+' '+e.last)===a&&e.date===d);
+    const be=all.filter(e=>(e.first+' '+e.last)===b&&e.date===d);
+    if(!ae.length||!be.length) return;
+    const aa=ae.reduce((x,e)=>x+e.total,0)/ae.reduce((x,e)=>x+e.scores.length,0);
+    const bb=be.reduce((x,e)=>x+e.total,0)/be.reduce((x,e)=>x+e.scores.length,0);
+    if(aa>bb) h2hA++; else if(bb>aa) h2hB++;
+  });
+  const row=(label,va,vb,better)=>{
+    let winA=false,winB=false;
+    if(better==='high'){winA=va>vb;winB=vb>va;}
+    else if(better==='low'){winA=va<vb;winB=vb<va;}
+    return `<div class="cmp-row"><div class="cmp-val ${winA?'cmp-win':''}">${va}</div><div class="cmp-mid">${label}</div><div class="cmp-val ${winB?'cmp-win':''}">${vb}</div></div>`;
+  };
+  box.innerHTML=`
+    <div class="cmp-head"><div class="cmp-name">${escHtml(a)}</div><div class="cmp-vs">VS</div><div class="cmp-name">${escHtml(b)}</div></div>
+    ${row('⌀ Schnitt',sa.avg,sb.avg,'high')}
+    ${row('🎯 Beste Runde',sa.best,sb.best,'high')}
+    ${row('📉 Schwächste',sa.worst,sb.worst,'high')}
+    ${row('📅 Spieltage',sa.md,sb.md,'high')}
+    ${row('🎳 Runden',sa.rounds,sb.rounds,'high')}
+    ${row('🏆 Wanderpokal',sa.wander,sb.wander,'high')}
+    ${row('👥 Gruppenpokal',sa.gruppe,sb.gruppe,'high')}
+    ${row('📊 Konstanz σ',sa.std,sb.std,'low')}
+    ${commonDates.length?row('⚔️ Direkte Duelle',h2hA,h2hB,'high'):''}
+    <p style="text-align:center;font-size:0.68rem;color:var(--text2);margin-top:0.5rem">${commonDates.length?commonDates.length+' gemeinsame Spieltage':'Keine gemeinsamen Spieltage'} · Grün = Vorteil</p>`;
+}
+
+// --- Rekorde / Hall of Fame ---
+function renderRecords(){
+  const box=document.getElementById('recordsContent');
+  if(!box) return;
+  const all=allEntries();
+  if(!all.length){box.innerHTML='<p style="font-size:0.78rem;color:var(--text2)">Noch keine Rekorde vorhanden.</p>';return;}
+  const scoreMeta=all.flatMap(e=>e.scores.map(s=>({s,name:e.first+' '+e.last,date:e.date})));
+  const maxRound=scoreMeta.reduce((m,x)=>x.s>m.s?x:m,scoreMeta[0]);
+  const pd={};
+  all.forEach(e=>{const k=e.first+' '+e.last+'|'+e.date;if(!pd[k])pd[k]={name:e.first+' '+e.last,date:e.date,total:0,rounds:0};pd[k].total+=e.total;pd[k].rounds+=e.scores.length;});
+  const pdArr=Object.values(pd).map(x=>({...x,avg:x.total/x.rounds}));
+  const bestDay=pdArr.reduce((m,x)=>x.avg>m.avg?x:m,pdArr[0]);
+  const pmap={};
+  all.forEach(e=>{const k=e.first+' '+e.last;if(!pmap[k])pmap[k]={name:k,total:0,rounds:0,scores:[],dates:new Set()};pmap[k].total+=e.total;pmap[k].rounds+=e.scores.length;pmap[k].scores.push(...e.scores);pmap[k].dates.add(e.date);});
+  const pArr=Object.values(pmap);
+  const bestAvg=pArr.map(p=>({name:p.name,avg:p.total/p.rounds})).reduce((m,x)=>x.avg>m.avg?x:m);
+  const mostGames=pArr.map(p=>({name:p.name,md:p.dates.size})).reduce((m,x)=>x.md>m.md?x:m);
+  const consistent=pArr.filter(p=>p.scores.length>=3).map(p=>({name:p.name,std:getPlayerStdDev(p.scores)})).sort((a,b)=>a.std-b.std)[0];
+  const titles={};
+  [...new Set(all.map(e=>e.date))].forEach(d=>{const de=all.filter(e=>e.date===d);const bm=Math.max(...de.map(e=>e.avg));de.filter(e=>e.avg===bm).forEach(w=>{const k=w.first+' '+w.last;titles[k]=(titles[k]||0)+1;});});
+  const mostTitles=Object.entries(titles).map(([name,n])=>({name,n})).sort((a,b)=>b.n-a.n)[0];
+  const rec=(icon,val,label,sub)=>`<div class="record-card"><div class="record-icon">${icon}</div><div class="record-body"><div class="record-val">${val}</div><div class="record-label">${escHtml(label)}</div><div class="record-sub">${escHtml(sub)}</div></div></div>`;
+  box.innerHTML=
+    rec('🎯',maxRound.s,'Höchste Runde',maxRound.name+' · '+fmtDate(maxRound.date))+
+    rec('🔥',Math.round(bestDay.avg*10)/10,'Bester Spieltag-⌀',bestDay.name+' · '+fmtDate(bestDay.date))+
+    rec('⭐',Math.round(bestAvg.avg*10)/10,'Bester Gesamt-⌀',bestAvg.name)+
+    (mostTitles?rec('🏆',mostTitles.n+'×','Meiste Titel',mostTitles.name):'')+
+    rec('📅',mostGames.md,'Meiste Spieltage',mostGames.name)+
+    (consistent?rec('📊','σ '+consistent.std,'Konstantester Spieler',consistent.name):'');
 }
 
 // --- Player Detail Modal ---
@@ -805,6 +993,7 @@ function openPlayerDetail(name){
   const dates=[...new Set(pe.map(e=>e.date))];
   const trend=getPlayerTrend(name,all);
   const wr=getPlayerWinRates(name,all);
+  const std=getPlayerStdDev(allScores);
   const liga=pe[pe.length-1].liga;
   const hc=pe[pe.length-1].hc||0;
   const initials=name.split(' ').map(n=>n[0]).join('').toUpperCase();
@@ -817,7 +1006,7 @@ function openPlayerDetail(name){
       <div class="player-avatar" style="width:64px;height:64px;font-size:1.3rem">${escHtml(initials)}</div>
       <div class="pd-info">
         <h2>${escHtml(name)}</h2>
-        <span class="pd-meta">${escHtml(liga)} · HC ${hc} ${trendHtml(trend)}</span>
+        <span class="pd-meta">${escHtml(liga)} · HC ${hc} · ⌀+HC ${Math.round((avg+hc)*10)/10} · σ ${std} ${trendHtml(trend)}</span>
       </div>
     </div>
     <div class="stats-grid pd-stats">
@@ -877,27 +1066,70 @@ function renderPastMatchdays(){
     return `<div class="matchday-card" onclick="toggleMatchday(this)">
       <div class="matchday-header">
         <div class="matchday-info"><div class="matchday-date-badge"><span class="md-day">${day}</span><span class="md-month">${month}</span></div><div class="matchday-meta"><div class="md-location">${escHtml(venue)}</div><div class="md-stats">${entries.length} Spieler · ⌀ ${avgAll} · ${totalRounds} Runden</div></div></div>
-        <div class="matchday-actions"><button class="btn btn-sm btn-back" onclick="event.stopPropagation();openEditModal('${date}')">✏️</button><button class="btn-delete" onclick="event.stopPropagation();deleteMatchday('${date}')">✕</button><span class="matchday-toggle">▼</span></div>
+        <div class="matchday-actions"><button class="btn btn-sm btn-back" onclick="event.stopPropagation();openEditModal('${date}')" title="Bearbeiten" aria-label="Spieltag ${fmtDate(date)} bearbeiten">✏️</button><button class="btn-delete" onclick="event.stopPropagation();deleteMatchday('${date}')" title="Löschen" aria-label="Spieltag ${fmtDate(date)} löschen">✕</button><span class="matchday-toggle">▼</span></div>
       </div>
       <div class="matchday-body"><table><thead><tr><th>Name</th><th>Liga</th><th>Runden</th><th>Gesamt</th><th>⌀</th></tr></thead><tbody>${rows}</tbody></table></div>
     </div>`;
   }).join('');
 }
 function toggleMatchday(el){el.classList.toggle('expanded');}
+let _lastDeletedMatchday=null;
 function deleteMatchday(date){
   if(!confirm('Spieltag vom '+fmtDate(date)+' wirklich löschen?')) return;
+  // Sicherung für Rückgängig-Funktion
+  _lastDeletedMatchday={date,herren:getLiga('herren').filter(e=>e.date===date),frauen:getLiga('frauen').filter(e=>e.date===date),rentner:getLiga('rentner').filter(e=>e.date===date)};
   ['herren','frauen','rentner'].forEach(l=>{setLiga(l,getLiga(l).filter(e=>e.date!==date));});
   renderPastMatchdays();
   renderAllEntries();
-  showToast('Spieltag gelöscht.','info');
+  renderCalendar();
+  showToast('Spieltag gelöscht.','info',6000,{label:'↶ Rückgängig',onClick:undoDeleteMatchday});
+}
+function undoDeleteMatchday(){
+  if(!_lastDeletedMatchday) return;
+  const b=_lastDeletedMatchday;
+  ['herren','frauen','rentner'].forEach(l=>{
+    if(b[l]&&b[l].length){const data=getLiga(l);b[l].forEach(e=>data.push(e));setLiga(l,data);}
+  });
+  _lastDeletedMatchday=null;
+  renderPastMatchdays();
+  renderAllEntries();
+  renderCalendar();
+  showToast('Löschen rückgängig gemacht.','success');
 }
 
 // --- All Entries Table ---
+let _allEntriesSort={key:'date',dir:'desc'};
+function sortAllEntries(key){
+  if(_allEntriesSort.key===key) _allEntriesSort.dir=_allEntriesSort.dir==='asc'?'desc':'asc';
+  else _allEntriesSort={key,dir:key==='date'?'desc':'asc'};
+  renderAllEntries();
+}
 function renderAllEntries(){
-  const all=allEntries().sort((a,b)=>b.date.localeCompare(a.date));
+  const {key,dir}=_allEntriesSort;
+  const mult=dir==='asc'?1:-1;
+  const all=allEntries().map(e=>({...e,name:(e.first+' '+e.last).toLowerCase(),rounds:e.scores.length}));
+  all.sort((a,b)=>{
+    let va,vb;
+    switch(key){
+      case 'name': va=a.name;vb=b.name;break;
+      case 'liga': va=a.liga;vb=b.liga;break;
+      case 'rounds': va=a.rounds;vb=b.rounds;break;
+      case 'total': va=a.total;vb=b.total;break;
+      case 'avg': va=a.avg;vb=b.avg;break;
+      default: va=a.date;vb=b.date;
+    }
+    if(va<vb) return -mult;
+    if(va>vb) return mult;
+    return 0;
+  });
   const body=document.getElementById('allEntriesBody');
   if(!all.length){body.innerHTML='<tr><td colspan="6" class="empty-row">Keine Einträge</td></tr>';return;}
   body.innerHTML=all.map(e=>`<tr><td>${fmtDate(e.date)}</td><td>${escHtml(e.first)} ${escHtml(e.last)}</td><td>${escHtml(e.liga)}</td><td>${e.scores.join(', ')}</td><td>${e.total}</td><td>${e.avg}</td></tr>`).join('');
+  const table=document.getElementById('allEntriesTable');
+  if(table) table.querySelectorAll('th.sortable').forEach(th=>{
+    th.classList.remove('sort-asc','sort-desc');
+    if(th.dataset.sortkey===key) th.classList.add(dir==='asc'?'sort-asc':'sort-desc');
+  });
 }
 
 // --- Edit Modal ---
@@ -1115,6 +1347,28 @@ function exportData(){
 }
 
 function triggerImport(){document.getElementById('importFileInput').click();}
+function validateImportData(data){
+  const errors=[];
+  if(!data||typeof data!=='object') return ['Datei enthält kein gültiges JSON-Objekt.'];
+  if(!data.bowlingExport) errors.push('Kein Bowling-Export (Feld "bowlingExport" fehlt).');
+  ['herren','frauen','rentner'].forEach(l=>{
+    if(data[l]!==undefined){
+      if(!Array.isArray(data[l])){errors.push(`Liga "${l}" ist kein Array.`);return;}
+      data[l].forEach((e,i)=>{
+        if(!e||typeof e!=='object') errors.push(`${l}[${i}]: kein gültiges Objekt.`);
+        else{
+          if(!e.date) errors.push(`${l}[${i}]: Datum fehlt.`);
+          if(!Array.isArray(e.scores)) errors.push(`${l}[${i}]: "scores" ist kein Array.`);
+        }
+      });
+    }
+  });
+  if(data.players!==undefined&&!Array.isArray(data.players)) errors.push('"players" ist kein Array.');
+  if(data.venues!==undefined&&!Array.isArray(data.venues)) errors.push('"venues" ist kein Array.');
+  if(data.scheduledDates!==undefined&&!Array.isArray(data.scheduledDates)) errors.push('"scheduledDates" ist kein Array.');
+  if(data.payments!==undefined&&(typeof data.payments!=='object'||Array.isArray(data.payments))) errors.push('"payments" ist kein Objekt.');
+  return errors;
+}
 function handleImportFile(event){
   const file=event.target.files[0];
   if(!file) return;
@@ -1122,7 +1376,11 @@ function handleImportFile(event){
   reader.onload=function(e){
     try{
       const data=JSON.parse(e.target.result);
-      if(!data.bowlingExport){showToast('Ungültige Datei – kein Bowling-Export.','error');return;}
+      const errors=validateImportData(data);
+      if(errors.length){
+        showToast('Import abgebrochen – '+errors[0]+(errors.length>1?` (+${errors.length-1} weitere Probleme)`:''),'error',7000);
+        return;
+      }
       if(!confirm('Alle aktuellen Daten werden durch den Import ersetzt. Fortfahren?')) return;
       if(data.herren) setLiga('herren',data.herren);
       if(data.frauen) setLiga('frauen',data.frauen);
@@ -1143,7 +1401,7 @@ function handleImportFile(event){
 function resetAllData(){
   if(!confirm('ALLE Daten unwiderruflich löschen?')) return;
   if(!confirm('Wirklich sicher? Diese Aktion kann NICHT rückgängig gemacht werden!')) return;
-  ['bowlingLiga_herren','bowlingLiga_frauen','bowlingLiga_rentner','bowlingSavedPlayers','bowlingSavedVenues','bowlingPayments','bowlingScheduledDates','bowlingDemoLoaded4','bowlingDemoLoaded5','bowlingDemoLoaded6'].forEach(k=>localStorage.removeItem(k));
+  ['bowlingLiga_herren','bowlingLiga_frauen','bowlingLiga_rentner','bowlingSavedPlayers','bowlingSavedVenues','bowlingPayments','bowlingScheduledDates','bowlingBackupReminder','bowlingDemoLoaded4','bowlingDemoLoaded5','bowlingDemoLoaded6'].forEach(k=>localStorage.removeItem(k));
   _currentEntries=[];
   showToast('Alle Daten gelöscht.','info');
   showPage('home',document.querySelectorAll('.nav-item')[0]);
@@ -1268,11 +1526,54 @@ function loadDemoData(){
 }
 
 // --- Init ---
+function bindEnter(id,fn){
+  const el=document.getElementById(id);
+  if(el) el.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();fn();}});
+}
+function setupKeyboardAndA11y(){
+  // Enter-Navigation im Spieltag-Formular
+  const lastName=document.getElementById('playerLast');
+  if(lastName) lastName.addEventListener('keydown',e=>{
+    if(e.key==='Enter'){e.preventDefault();const gi=document.querySelector('#gameScoresRow .game-input');if(gi)gi.focus();}
+  });
+  const scoresRow=document.getElementById('gameScoresRow');
+  if(scoresRow) scoresRow.addEventListener('keydown',e=>{
+    if(e.key==='Enter'&&e.target.classList.contains('game-input')){
+      e.preventDefault();
+      const inputs=[...document.querySelectorAll('#gameScoresRow .game-input')];
+      const idx=inputs.indexOf(e.target);
+      if(idx>-1&&idx<inputs.length-1) inputs[idx+1].focus();
+      else submitEntry();
+    }
+  });
+  // Enter zum Absenden bei weiteren Formularen
+  bindEnter('paymentAmount',savePayment);
+  bindEnter('schedDate',addScheduledDate);
+  bindEnter('newPlayerLast',addSavedPlayer);
+  bindEnter('newVenueAddr',addSavedVenue);
+  // ESC schließt Modals & Popups
+  document.addEventListener('keydown',e=>{
+    if(e.key==='Escape'){
+      ['editModal','paymentModal','playerDetailModal'].forEach(id=>{
+        const m=document.getElementById(id);
+        if(m&&m.classList.contains('open')) m.classList.remove('open');
+      });
+      const dc=document.getElementById('dateCalPopup');
+      if(dc) dc.classList.remove('open');
+    }
+  });
+  // Klick auf Overlay schließt Modal
+  ['editModal','paymentModal','playerDetailModal'].forEach(id=>{
+    const ov=document.getElementById(id);
+    if(ov) ov.addEventListener('mousedown',e=>{if(e.target===ov)ov.classList.remove('open');});
+  });
+}
 function init(){
   loadDemoData();
   applyDarkMode();
   initGameFields();
   updateNextMatchday();
+  setupKeyboardAndA11y();
   document.getElementById('matchDate').valueAsDate=new Date();
 }
 init();
